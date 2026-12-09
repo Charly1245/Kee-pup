@@ -1,0 +1,6 @@
+{
+  "name": "Kee Pup",
+  "description": "AI-powered personal and business relationship assistant for remembering special occasions and crafting thoughtful messages.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

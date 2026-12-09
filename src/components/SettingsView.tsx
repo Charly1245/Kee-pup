@@ -1,0 +1,348 @@
+import React, { useEffect, useState } from 'react';
+import { Check, LogOut } from 'lucide-react';
+import type {
+  CategoryMode,
+  ChannelType,
+  PaymentTransaction,
+  UserProfile,
+  UserSubscription,
+  VoiceName,
+} from '../types';
+import type {
+  ServerCapabilities,
+  VerifiedSubscriptionPayment,
+} from '../services/automationService';
+import { SubscriptionSection } from './SubscriptionSection';
+
+interface SettingsViewProps {
+  profile: UserProfile;
+  subscription: UserSubscription | null;
+  transactions: PaymentTransaction[];
+  capabilities: ServerCapabilities;
+  focusSubscription?: boolean;
+  onClearFocusSubscription?: () => void;
+  onUpdateSettings: (updates: Partial<UserProfile>) => Promise<void>;
+  onActivatePaidPlan: (verified: VerifiedSubscriptionPayment) => Promise<void>;
+  onUpdateSubscription: (
+    updates: Partial<{
+      status: 'active' | 'cancelled' | 'expired';
+      autoRenew: boolean;
+      autoRenewConsentAtIso: string;
+      paymentStatus: 'paid' | 'cancelled' | 'expired' | 'trial_active';
+      renewalReminderDaysBefore: number;
+      dismissedNoticeForPeriod: string;
+    }>,
+  ) => Promise<void>;
+  onSignOut: () => Promise<void>;
+}
+
+const VOICES: { id: VoiceName; label: string }[] = [
+  { id: 'Kore', label: 'Kore (Warm & Clear)' },
+  { id: 'Puck', label: 'Puck (Upbeat & Friendly)' },
+  { id: 'Charon', label: 'Charon (Calm & Executive)' },
+  { id: 'Fenrir', label: 'Fenrir (Grounded & Steady)' },
+  { id: 'Zephyr', label: 'Zephyr (Bright & Crisp)' },
+];
+
+export const SettingsView: React.FC<SettingsViewProps> = ({
+  profile,
+  subscription,
+  transactions,
+  capabilities,
+  focusSubscription,
+  onClearFocusSubscription,
+  onUpdateSettings,
+  onActivatePaidPlan,
+  onUpdateSubscription,
+  onSignOut,
+}) => {
+  const [categoryMode, setCategoryMode] = useState<CategoryMode>(profile.categoryMode);
+  const [voiceBriefingEnabled, setVoiceBriefingEnabled] = useState(profile.voiceBriefingEnabled);
+  const [voiceName, setVoiceName] = useState<VoiceName>(profile.voiceName || 'Kore');
+  const [reminderDaysBefore, setReminderDaysBefore] = useState(profile.reminderDaysBefore ?? 2);
+  const [autoSendEnabled, setAutoSendEnabled] = useState(profile.autoSendEnabled);
+  const [defaultPersonalChannel, setDefaultPersonalChannel] = useState<ChannelType>(
+    profile.defaultPersonalChannel || 'whatsapp',
+  );
+  const [defaultBusinessChannel, setDefaultBusinessChannel] = useState<ChannelType>(
+    profile.defaultBusinessChannel || 'email',
+  );
+  const [webhookUrl, setWebhookUrl] = useState(profile.webhookUrl || '');
+  const [saving, setSaving] = useState(false);
+  const [savedNotice, setSavedNotice] = useState(false);
+
+  useEffect(() => {
+    if (focusSubscription) {
+      const el = document.getElementById('subscription-section');
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+      onClearFocusSubscription?.();
+    }
+  }, [focusSubscription, onClearFocusSubscription]);
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    setSavedNotice(false);
+    try {
+      await onUpdateSettings({
+        categoryMode,
+        voiceBriefingEnabled,
+        voiceName,
+        reminderDaysBefore,
+        autoSendEnabled,
+        defaultPersonalChannel,
+        defaultBusinessChannel,
+        webhookUrl: webhookUrl.trim(),
+      });
+      setSavedNotice(true);
+      setTimeout(() => setSavedNotice(false), 2500);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="space-y-8 max-w-4xl">
+      <div>
+        <h1 className="font-display text-2xl font-bold text-slate-900">Settings</h1>
+        <p className="mt-1 text-sm text-slate-600">
+          Manage your Google account, active relationship categories, two-day voice reminders,
+          automated messaging channels, and subscription plan.
+        </p>
+      </div>
+
+      {/* Account Information */}
+      <section className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-center gap-4">
+          {profile.photoURL ? (
+            <img
+              src={profile.photoURL}
+              alt={profile.displayName}
+              referrerPolicy="no-referrer"
+              className="w-12 h-12 rounded-full object-cover border border-slate-200"
+            />
+          ) : (
+            <div className="w-12 h-12 rounded-full bg-teal-700 text-white flex items-center justify-center font-display font-bold">
+              {profile.displayName.slice(0, 1).toUpperCase()}
+            </div>
+          )}
+          <div>
+            <p className="text-sm font-semibold text-slate-900">{profile.displayName}</p>
+            <p className="text-xs text-slate-500">{profile.email}</p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={onSignOut}
+          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 w-fit cursor-pointer"
+        >
+          <LogOut className="w-3.5 h-3.5" />
+          <span>Sign Out</span>
+        </button>
+      </section>
+
+      {/* Subscription & Pricing Section */}
+      {subscription && (
+        <SubscriptionSection
+          subscription={subscription}
+          transactions={transactions}
+          capabilities={capabilities}
+          onActivatePaidPlan={onActivatePaidPlan}
+          onUpdateSubscription={onUpdateSubscription}
+        />
+      )}
+
+      <form onSubmit={handleSave} className="space-y-6 pt-2 border-t border-slate-200">
+        {/* Category Mode */}
+        <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+          <div>
+            <h2 className="font-display text-base font-semibold text-slate-900">
+              Relationship Workspace Mode
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Personal and Business contacts are always stored in isolated collections.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {(
+              [
+                ['personal', 'Personal User', 'Friends & Family'],
+                ['business', 'Business Owner', 'Customers & Clients'],
+                ['both', 'Both Workspaces', 'Strictly Separated'],
+              ] as const
+            ).map(([id, title, sub]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setCategoryMode(id)}
+                className={`p-3.5 rounded-lg border text-left transition-colors cursor-pointer ${
+                  categoryMode === id
+                    ? 'border-teal-700 bg-teal-50/40'
+                    : 'border-slate-200 hover:border-slate-300'
+                }`}
+              >
+                <p className="text-xs font-semibold text-slate-900">{title}</p>
+                <p className="text-xs text-slate-500 mt-0.5">{sub}</p>
+              </button>
+            ))}
+          </div>
+        </section>
+
+        {/* Reminders & Voice Assistant */}
+        <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+          <h2 className="font-display text-base font-semibold text-slate-900">
+            Voice Assistant &amp; Reminder Preferences
+          </h2>
+
+          <div className="flex items-center justify-between gap-4 py-2">
+            <div>
+              <p className="text-sm font-medium text-slate-900">
+                Verbal welcome briefing on app open
+              </p>
+              <p className="text-xs text-slate-500">
+                Kee Pup reads out your nearest upcoming birthdays and client dates automatically.
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={voiceBriefingEnabled}
+              onChange={(e) => setVoiceBriefingEnabled(e.target.checked)}
+              className="w-4 h-4 accent-teal-700 cursor-pointer"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-100">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                Assistant Voice
+              </label>
+              <select
+                value={voiceName}
+                onChange={(e) => setVoiceName(e.target.value as VoiceName)}
+                className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg"
+              >
+                {VOICES.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                Reminder Lead Time (Days Before)
+              </label>
+              <select
+                value={reminderDaysBefore}
+                onChange={(e) => setReminderDaysBefore(Number(e.target.value))}
+                className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg tabular-nums"
+              >
+                <option value={1}>1 day before</option>
+                <option value={2}>2 days before (Recommended)</option>
+                <option value={3}>3 days before</option>
+                <option value={5}>5 days before</option>
+                <option value={7}>7 days before</option>
+              </select>
+            </div>
+          </div>
+        </section>
+
+        {/* Messaging & Integrations */}
+        <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+          <div>
+            <h2 className="font-display text-base font-semibold text-slate-900">
+              Automated Messaging &amp; Channels
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Configure default delivery channels, approval mode, and optional HTTPS automation
+              webhook for Email, SMS, WhatsApp, and Social Media.
+            </p>
+          </div>
+
+          <div className="flex items-center justify-between gap-4 py-2">
+            <div>
+              <p className="text-sm font-medium text-slate-900">
+                Default to Auto-Send on occasion date
+              </p>
+              <p className="text-xs text-slate-500">
+                When disabled, messages require your manual approval before delivery.
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={autoSendEnabled}
+              onChange={(e) => setAutoSendEnabled(e.target.checked)}
+              className="w-4 h-4 accent-teal-700 cursor-pointer"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-100">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                Default Personal Channel
+              </label>
+              <select
+                value={defaultPersonalChannel}
+                onChange={(e) => setDefaultPersonalChannel(e.target.value as ChannelType)}
+                className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg capitalize"
+              >
+                <option value="whatsapp">WhatsApp</option>
+                <option value="sms">SMS</option>
+                <option value="email">Email</option>
+                <option value="social">Social Media</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                Default Business Channel
+              </label>
+              <select
+                value={defaultBusinessChannel}
+                onChange={(e) => setDefaultBusinessChannel(e.target.value as ChannelType)}
+                className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg capitalize"
+              >
+                <option value="email">Email</option>
+                <option value="sms">SMS</option>
+                <option value="whatsapp">WhatsApp</option>
+                <option value="social">LinkedIn / Social</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="pt-2 border-t border-slate-100">
+            <label className="block text-xs font-medium text-slate-700 mb-1.5">
+              HTTPS Automation Webhook URL (optional)
+            </label>
+            <input
+              type="url"
+              value={webhookUrl}
+              onChange={(e) => setWebhookUrl(e.target.value)}
+              placeholder="https://hooks.zapier.com/hooks/catch/..."
+              className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
+            />
+          </div>
+        </section>
+
+        <div className="flex items-center justify-end gap-3">
+          {savedNotice && (
+            <span className="inline-flex items-center gap-1 text-xs font-medium text-green-700">
+              <Check className="w-4 h-4" />
+              <span>Preferences saved</span>
+            </span>
+          )}
+          <button
+            type="submit"
+            disabled={saving}
+            className="px-5 py-2.5 bg-teal-700 text-white text-xs font-semibold rounded-lg hover:bg-teal-800 transition-colors disabled:opacity-60 cursor-pointer"
+          >
+            {saving ? 'Saving...' : 'Save Preferences'}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+};

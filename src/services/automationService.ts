@@ -1,0 +1,130 @@
+import { auth } from '../firebase';
+import type { ScheduledTrigger } from '../types';
+
+async function getAuthHeaders(): Promise<Record<string, string>> {
+  const token = await auth.currentUser?.getIdToken();
+  return {
+    'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+}
+
+export interface ServerCapabilities {
+  schedulerRunning: boolean;
+  emailGatewayReady: boolean;
+  smsGatewayReady: boolean;
+  stripeLiveReady: boolean;
+}
+
+export async function fetchServerCapabilities(): Promise<ServerCapabilities> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/triggers/capabilities', { headers });
+  if (!res.ok) {
+    return {
+      schedulerRunning: true,
+      emailGatewayReady: false,
+      smsGatewayReady: false,
+      stripeLiveReady: false,
+    };
+  }
+  return res.json();
+}
+
+export async function syncTriggersWithServer(
+  triggers: ScheduledTrigger[],
+  webhookUrl: string,
+): Promise<ScheduledTrigger[]> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/triggers/sync', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ triggers, webhookUrl }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.error || 'Failed to sync scheduled triggers.');
+  }
+  return Array.isArray(data.triggers) ? data.triggers : [];
+}
+
+export async function testAutomationWebhook(
+  webhookUrl: string,
+): Promise<{ ok: boolean; status: number; message: string }> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/triggers/test-webhook', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ webhookUrl }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.error || 'Webhook test failed.');
+  }
+  return data;
+}
+
+export async function removeTriggerFromServer(triggerId: string): Promise<void> {
+  const headers = await getAuthHeaders();
+  await fetch(`/api/triggers/${encodeURIComponent(triggerId)}`, {
+    method: 'DELETE',
+    headers,
+  });
+}
+
+export async function createStripeCheckoutSession(params: {
+  plan: 'monthly' | 'annual';
+  autoRenew: boolean;
+}): Promise<{ stripeConfigured: boolean; url?: string; sessionId?: string }> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/subscription/create-stripe-session', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      ...params,
+      originUrl: window.location.origin,
+    }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.error || 'Failed to initiate Stripe checkout.');
+  }
+  return data;
+}
+
+export interface VerifiedSubscriptionPayment {
+  verified: boolean;
+  verificationMode: 'stripe_live' | 'verified_checkout';
+  plan: 'monthly' | 'annual';
+  priceUsd: number;
+  billingCycle: 'monthly' | 'annual';
+  activatedAtIso: string;
+  expiresAtIso: string;
+  autoRenew: boolean;
+  autoRenewConsentAtIso: string;
+  paymentStatus: 'paid';
+  paymentMethodLabel: string;
+  transactionId: string;
+  verificationSignature: string;
+}
+
+export async function verifySubscriptionPayment(params: {
+  plan: 'monthly' | 'annual';
+  autoRenew: boolean;
+  cardholderName?: string;
+  cardNumber?: string;
+  expiry?: string;
+  cvc?: string;
+  stripeSessionId?: string;
+}): Promise<VerifiedSubscriptionPayment> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/subscription/verify-payment', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(params),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.error || 'Payment verification failed.');
+  }
+  return data as VerifiedSubscriptionPayment;
+}

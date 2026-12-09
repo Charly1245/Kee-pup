@@ -1,0 +1,792 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile, selected Kee Pup category mode, reminder/voice settings, and automation webhook.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "categoryMode": {
+          "type": "string",
+          "enum": ["personal", "business", "both", "unset"]
+        },
+        "voiceBriefingEnabled": {
+          "type": "boolean"
+        },
+        "voiceName": {
+          "type": "string",
+          "enum": ["Kore", "Puck", "Charon", "Fenrir", "Zephyr"]
+        },
+        "reminderDaysBefore": {
+          "type": "integer"
+        },
+        "autoSendEnabled": {
+          "type": "boolean"
+        },
+        "defaultPersonalChannel": {
+          "type": "string",
+          "enum": ["email", "sms", "whatsapp", "social"]
+        },
+        "defaultBusinessChannel": {
+          "type": "string",
+          "enum": ["email", "sms", "whatsapp", "social"]
+        },
+        "favoriteMessageIds": {
+          "type": "array"
+        },
+        "webhookUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "photoURL",
+        "categoryMode",
+        "voiceBriefingEnabled",
+        "voiceName",
+        "reminderDaysBefore",
+        "autoSendEnabled",
+        "defaultPersonalChannel",
+        "defaultBusinessChannel",
+        "favoriteMessageIds",
+        "webhookUrl",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PersonalContact": {
+      "title": "PersonalContact",
+      "description": "Personal relationship record for friends and family, strictly isolated from business contacts.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "relationship": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "importantDate": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
+        },
+        "importantDateLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "importantDateYear": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "memories": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "socialMedia": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "giftIdeas": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "relationship",
+        "importantDate",
+        "importantDateLabel",
+        "importantDateYear",
+        "memories",
+        "phone",
+        "email",
+        "socialMedia",
+        "giftIdeas",
+        "location",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BusinessContact": {
+      "title": "BusinessContact",
+      "description": "Business relationship record for customers, clients, and partners, strictly isolated from personal contacts.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "businessName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "relationship": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "importantDate": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
+        },
+        "importantDateLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "importantDateYear": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "businessNotes": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "channels": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "accountTier": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "businessName",
+        "relationship",
+        "importantDate",
+        "importantDateLabel",
+        "importantDateYear",
+        "businessNotes",
+        "phone",
+        "email",
+        "channels",
+        "accountTier",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SpecialOccasion": {
+      "title": "SpecialOccasion",
+      "description": "Tracked birthday, anniversary, milestone, or celebration linked to a personal or business contact.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "category": {
+          "type": "string",
+          "enum": ["personal", "business"]
+        },
+        "contactId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "contactName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "occasionType": {
+          "type": "string",
+          "enum": [
+            "Birthday",
+            "Wedding",
+            "Anniversary",
+            "Graduation",
+            "Promotion",
+            "Customer Milestone",
+            "Other"
+          ]
+        },
+        "monthDay": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 5,
+          "pattern": "^(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
+        },
+        "year": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "reminderDaysBefore": {
+          "type": "integer"
+        },
+        "autoSend": {
+          "type": "boolean"
+        },
+        "preferredChannel": {
+          "type": "string",
+          "enum": ["email", "sms", "whatsapp", "social"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "category",
+        "contactId",
+        "contactName",
+        "title",
+        "occasionType",
+        "monthDay",
+        "year",
+        "notes",
+        "reminderDaysBefore",
+        "autoSend",
+        "preferredChannel",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OccasionMessage": {
+      "title": "OccasionMessage",
+      "description": "AI-generated and user-approved personalized message scheduled or sent for an occasion.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "category": {
+          "type": "string",
+          "enum": ["personal", "business"]
+        },
+        "contactId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "contactName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "occasionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "occasionTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "channel": {
+          "type": "string",
+          "enum": ["email", "sms", "whatsapp", "social"]
+        },
+        "subject": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 3000
+        },
+        "tone": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "approved", "scheduled", "sent"]
+        },
+        "scheduledFor": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "deliveryMode": {
+          "type": "string",
+          "enum": ["manual_approval", "auto_send"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "category",
+        "contactId",
+        "contactName",
+        "occasionId",
+        "occasionTitle",
+        "channel",
+        "subject",
+        "body",
+        "tone",
+        "status",
+        "scheduledFor",
+        "deliveryMode",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ScheduledTrigger": {
+      "title": "ScheduledTrigger",
+      "description": "Automated date-and-time message trigger scheduled for background execution.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "category": {
+          "type": "string",
+          "enum": ["personal", "business", "custom"]
+        },
+        "contactId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "contactName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "recipientEmail": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "recipientPhone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "recipientSocial": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "channel": {
+          "type": "string",
+          "enum": ["email", "sms", "whatsapp", "social"]
+        },
+        "subject": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 3000
+        },
+        "libraryMessageId": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "scheduledAtIso": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 40
+        },
+        "scheduledUtcMs": {
+          "type": "number"
+        },
+        "timezoneName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["scheduled", "paused", "triggered", "delivered", "failed", "cancelled"]
+        },
+        "deliveryMethod": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "deliveryNote": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "lastAttemptAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "deliveredAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "category",
+        "contactId",
+        "contactName",
+        "recipientEmail",
+        "recipientPhone",
+        "recipientSocial",
+        "channel",
+        "subject",
+        "body",
+        "libraryMessageId",
+        "scheduledAtIso",
+        "scheduledUtcMs",
+        "timezoneName",
+        "isActive",
+        "status",
+        "deliveryMethod",
+        "deliveryNote",
+        "lastAttemptAtIso",
+        "deliveredAtIso",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserSubscription": {
+      "title": "UserSubscription",
+      "description": "User subscription plan, 30-day free trial, renewal consent, and verification record.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "plan": {
+          "type": "string",
+          "enum": ["free_trial", "monthly", "annual"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["trialing", "active", "cancelled", "expired"]
+        },
+        "priceUsd": {
+          "type": "number"
+        },
+        "billingCycle": {
+          "type": "string",
+          "enum": ["trial", "monthly", "annual"]
+        },
+        "activatedAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "expiresAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "autoRenew": {
+          "type": "boolean"
+        },
+        "autoRenewConsentAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["trial_active", "paid", "pending", "cancelled", "expired"]
+        },
+        "paymentMethodLabel": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "lastTransactionId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "verificationSignature": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "renewalReminderDaysBefore": {
+          "type": "integer"
+        },
+        "dismissedNoticeForPeriod": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "plan",
+        "status",
+        "priceUsd",
+        "billingCycle",
+        "activatedAtIso",
+        "expiresAtIso",
+        "autoRenew",
+        "autoRenewConsentAtIso",
+        "paymentStatus",
+        "paymentMethodLabel",
+        "lastTransactionId",
+        "verificationSignature",
+        "renewalReminderDaysBefore",
+        "dismissedNoticeForPeriod",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PaymentTransaction": {
+      "title": "PaymentTransaction",
+      "description": "Verified billing receipt entry for a monthly or annual subscription payment.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "plan": {
+          "type": "string",
+          "enum": ["monthly", "annual"]
+        },
+        "amountUsd": {
+          "type": "number"
+        },
+        "currency": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "status": {
+          "type": "string",
+          "enum": ["verified", "failed"]
+        },
+        "paymentMethodLabel": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "autoRenewConsented": {
+          "type": "boolean"
+        },
+        "verificationMode": {
+          "type": "string",
+          "enum": ["stripe_live", "verified_checkout"]
+        },
+        "verificationSignature": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "paidAtIso": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "plan",
+        "amountUsd",
+        "currency",
+        "status",
+        "paymentMethodLabel",
+        "autoRenewConsented",
+        "verificationMode",
+        "verificationSignature",
+        "paidAtIso",
+        "createdAt"
+      ]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Recent relationship activity log item displayed on the user's dashboard.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "category": {
+          "type": "string",
+          "enum": ["personal", "business", "system"]
+        },
+        "action": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "detail": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "category", "action", "detail", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user settings and category selection."
+    },
+    "/personal_contacts/{contactId}": {
+      "schema": { "$ref": "#/entities/PersonalContact" },
+      "description": "Personal contacts owned by the authenticated user."
+    },
+    "/business_contacts/{contactId}": {
+      "schema": { "$ref": "#/entities/BusinessContact" },
+      "description": "Business contacts owned by the authenticated user."
+    },
+    "/occasions/{occasionId}": {
+      "schema": { "$ref": "#/entities/SpecialOccasion" },
+      "description": "Special occasions owned by the authenticated user."
+    },
+    "/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/OccasionMessage" },
+      "description": "Personalized messages drafted, scheduled, or sent by the user."
+    },
+    "/scheduled_triggers/{triggerId}": {
+      "schema": { "$ref": "#/entities/ScheduledTrigger" },
+      "description": "Date/time scheduled auto-trigger messages owned by the authenticated user."
+    },
+    "/subscriptions/{userId}": {
+      "schema": { "$ref": "#/entities/UserSubscription" },
+      "description": "Private subscription state, 30-day free trial, and renewal settings."
+    },
+    "/payment_transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/PaymentTransaction" },
+      "description": "Verified billing receipts owned by the authenticated user."
+    },
+    "/activities/{activityId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Recent user activities in Kee Pup."
+    }
+  }
+}

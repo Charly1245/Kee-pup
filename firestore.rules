@@ -1,0 +1,564 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidMonthDay(val) {
+      return val is string && val.size() == 5 && val.matches('^(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+        'uid', 'email', 'displayName', 'photoURL', 'categoryMode',
+        'voiceBriefingEnabled', 'voiceName', 'reminderDaysBefore',
+        'autoSendEnabled', 'defaultPersonalChannel', 'defaultBusinessChannel',
+        'favoriteMessageIds', 'webhookUrl', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'uid', 'email', 'displayName', 'photoURL', 'categoryMode',
+        'voiceBriefingEnabled', 'voiceName', 'reminderDaysBefore',
+        'autoSendEnabled', 'defaultPersonalChannel', 'defaultBusinessChannel',
+        'favoriteMessageIds', 'webhookUrl', 'createdAt', 'updatedAt'
+      ])
+      && data.uid is string && data.uid == request.auth.uid && data.uid == userId && isValidId(data.uid)
+      && data.email is string && data.email.size() <= 254
+      && data.displayName is string && data.displayName.size() <= 120
+      && data.photoURL is string && data.photoURL.size() <= 500
+      && data.categoryMode in ['personal', 'business', 'both', 'unset']
+      && data.voiceBriefingEnabled is bool
+      && data.voiceName in ['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr']
+      && data.reminderDaysBefore is int && data.reminderDaysBefore >= 0 && data.reminderDaysBefore <= 30
+      && data.autoSendEnabled is bool
+      && data.defaultPersonalChannel in ['email', 'sms', 'whatsapp', 'social']
+      && data.defaultBusinessChannel in ['email', 'sms', 'whatsapp', 'social']
+      && data.favoriteMessageIds is list && data.favoriteMessageIds.size() <= 100
+      && (data.favoriteMessageIds.size() == 0 || data.favoriteMessageIds[0] is string)
+      && data.webhookUrl is string && data.webhookUrl.size() <= 500
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidPersonalContact(data) {
+      return data.keys().hasAll([
+        'ownerId', 'name', 'relationship', 'importantDate', 'importantDateLabel',
+        'importantDateYear', 'memories', 'phone', 'email', 'socialMedia',
+        'giftIdeas', 'location', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'name', 'relationship', 'importantDate', 'importantDateLabel',
+        'importantDateYear', 'memories', 'phone', 'email', 'socialMedia',
+        'giftIdeas', 'location', 'createdAt', 'updatedAt'
+      ])
+      && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+      && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+      && data.relationship is string && data.relationship.size() >= 1 && data.relationship.size() <= 80
+      && isValidMonthDay(data.importantDate)
+      && data.importantDateLabel is string && data.importantDateLabel.size() >= 1 && data.importantDateLabel.size() <= 60
+      && data.importantDateYear is string && data.importantDateYear.size() <= 10
+      && data.memories is string && data.memories.size() <= 1500
+      && data.phone is string && data.phone.size() <= 40
+      && data.email is string && data.email.size() <= 160
+      && data.socialMedia is string && data.socialMedia.size() <= 200
+      && data.giftIdeas is string && data.giftIdeas.size() <= 600
+      && data.location is string && data.location.size() <= 120
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidBusinessContact(data) {
+      return data.keys().hasAll([
+        'ownerId', 'name', 'businessName', 'relationship', 'importantDate',
+        'importantDateLabel', 'importantDateYear', 'businessNotes', 'phone',
+        'email', 'channels', 'accountTier', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'name', 'businessName', 'relationship', 'importantDate',
+        'importantDateLabel', 'importantDateYear', 'businessNotes', 'phone',
+        'email', 'channels', 'accountTier', 'createdAt', 'updatedAt'
+      ])
+      && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+      && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+      && data.businessName is string && data.businessName.size() <= 120
+      && data.relationship is string && data.relationship.size() >= 1 && data.relationship.size() <= 80
+      && isValidMonthDay(data.importantDate)
+      && data.importantDateLabel is string && data.importantDateLabel.size() >= 1 && data.importantDateLabel.size() <= 60
+      && data.importantDateYear is string && data.importantDateYear.size() <= 10
+      && data.businessNotes is string && data.businessNotes.size() <= 1500
+      && data.phone is string && data.phone.size() <= 40
+      && data.email is string && data.email.size() <= 160
+      && data.channels is string && data.channels.size() <= 200
+      && data.accountTier is string && data.accountTier.size() <= 60
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidSpecialOccasion(data) {
+      return data.keys().hasAll([
+        'ownerId', 'category', 'contactId', 'contactName', 'title',
+        'occasionType', 'monthDay', 'year', 'notes', 'reminderDaysBefore',
+        'autoSend', 'preferredChannel', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'category', 'contactId', 'contactName', 'title',
+        'occasionType', 'monthDay', 'year', 'notes', 'reminderDaysBefore',
+        'autoSend', 'preferredChannel', 'createdAt', 'updatedAt'
+      ])
+      && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+      && data.category in ['personal', 'business']
+      && isValidId(data.contactId)
+      && data.contactName is string && data.contactName.size() >= 1 && data.contactName.size() <= 120
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+      && data.occasionType in [
+        'Birthday', 'Wedding', 'Anniversary', 'Graduation',
+        'Promotion', 'Customer Milestone', 'Other'
+      ]
+      && isValidMonthDay(data.monthDay)
+      && data.year is string && data.year.size() <= 10
+      && data.notes is string && data.notes.size() <= 1000
+      && data.reminderDaysBefore is int && data.reminderDaysBefore >= 0 && data.reminderDaysBefore <= 30
+      && data.autoSend is bool
+      && data.preferredChannel in ['email', 'sms', 'whatsapp', 'social']
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function contactExistsForCategory(category, contactId) {
+      return (
+        category == 'personal'
+        && (
+          (
+            exists(/databases/$(database)/documents/personal_contacts/$(contactId))
+            && get(/databases/$(database)/documents/personal_contacts/$(contactId)).data.ownerId == request.auth.uid
+          ) || (
+            existsAfter(/databases/$(database)/documents/personal_contacts/$(contactId))
+            && getAfter(/databases/$(database)/documents/personal_contacts/$(contactId)).data.ownerId == request.auth.uid
+          )
+        )
+      ) || (
+        category == 'business'
+        && (
+          (
+            exists(/databases/$(database)/documents/business_contacts/$(contactId))
+            && get(/databases/$(database)/documents/business_contacts/$(contactId)).data.ownerId == request.auth.uid
+          ) || (
+            existsAfter(/databases/$(database)/documents/business_contacts/$(contactId))
+            && getAfter(/databases/$(database)/documents/business_contacts/$(contactId)).data.ownerId == request.auth.uid
+          )
+        )
+      );
+    }
+
+    function isValidOccasionMessage(data) {
+      return data.keys().hasAll([
+        'ownerId', 'category', 'contactId', 'contactName', 'occasionId',
+        'occasionTitle', 'channel', 'subject', 'body', 'tone', 'status',
+        'scheduledFor', 'deliveryMode', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'category', 'contactId', 'contactName', 'occasionId',
+        'occasionTitle', 'channel', 'subject', 'body', 'tone', 'status',
+        'scheduledFor', 'deliveryMode', 'createdAt', 'updatedAt'
+      ])
+      && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+      && data.category in ['personal', 'business']
+      && isValidId(data.contactId)
+      && data.contactName is string && data.contactName.size() >= 1 && data.contactName.size() <= 120
+      && isValidId(data.occasionId)
+      && data.occasionTitle is string && data.occasionTitle.size() >= 1 && data.occasionTitle.size() <= 120
+      && data.channel in ['email', 'sms', 'whatsapp', 'social']
+      && data.subject is string && data.subject.size() <= 160
+      && data.body is string && data.body.size() >= 1 && data.body.size() <= 3000
+      && data.tone is string && data.tone.size() <= 60
+      && data.status in ['draft', 'approved', 'scheduled', 'sent']
+      && data.scheduledFor is string && data.scheduledFor.size() <= 30
+      && data.deliveryMode in ['manual_approval', 'auto_send']
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidScheduledTrigger(data) {
+      return data.keys().hasAll([
+        'ownerId', 'category', 'contactId', 'contactName', 'recipientEmail',
+        'recipientPhone', 'recipientSocial', 'channel', 'subject', 'body',
+        'libraryMessageId', 'scheduledAtIso', 'scheduledUtcMs', 'timezoneName',
+        'isActive', 'status', 'deliveryMethod', 'deliveryNote',
+        'lastAttemptAtIso', 'deliveredAtIso', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'category', 'contactId', 'contactName', 'recipientEmail',
+        'recipientPhone', 'recipientSocial', 'channel', 'subject', 'body',
+        'libraryMessageId', 'scheduledAtIso', 'scheduledUtcMs', 'timezoneName',
+        'isActive', 'status', 'deliveryMethod', 'deliveryNote',
+        'lastAttemptAtIso', 'deliveredAtIso', 'createdAt', 'updatedAt'
+      ])
+      && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+      && data.category in ['personal', 'business', 'custom']
+      && data.contactId is string && data.contactId.size() <= 128
+      && data.contactName is string && data.contactName.size() >= 1 && data.contactName.size() <= 120
+      && data.recipientEmail is string && data.recipientEmail.size() <= 160
+      && data.recipientPhone is string && data.recipientPhone.size() <= 40
+      && data.recipientSocial is string && data.recipientSocial.size() <= 200
+      && data.channel in ['email', 'sms', 'whatsapp', 'social']
+      && data.subject is string && data.subject.size() <= 160
+      && data.body is string && data.body.size() >= 1 && data.body.size() <= 3000
+      && data.libraryMessageId is string && data.libraryMessageId.size() <= 60
+      && data.scheduledAtIso is string && data.scheduledAtIso.size() >= 10 && data.scheduledAtIso.size() <= 40
+      && data.scheduledUtcMs is number && data.scheduledUtcMs > 0
+      && data.timezoneName is string && data.timezoneName.size() <= 80
+      && data.isActive is bool
+      && data.status in ['scheduled', 'paused', 'triggered', 'delivered', 'failed', 'cancelled']
+      && data.deliveryMethod is string && data.deliveryMethod.size() <= 60
+      && data.deliveryNote is string && data.deliveryNote.size() <= 400
+      && data.lastAttemptAtIso is string && data.lastAttemptAtIso.size() <= 40
+      && data.deliveredAtIso is string && data.deliveredAtIso.size() <= 40
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidUserSubscription(data, userId) {
+      return data.keys().hasAll([
+        'uid', 'plan', 'status', 'priceUsd', 'billingCycle',
+        'activatedAtIso', 'expiresAtIso', 'autoRenew', 'autoRenewConsentAtIso',
+        'paymentStatus', 'paymentMethodLabel', 'lastTransactionId',
+        'verificationSignature', 'renewalReminderDaysBefore',
+        'dismissedNoticeForPeriod', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'uid', 'plan', 'status', 'priceUsd', 'billingCycle',
+        'activatedAtIso', 'expiresAtIso', 'autoRenew', 'autoRenewConsentAtIso',
+        'paymentStatus', 'paymentMethodLabel', 'lastTransactionId',
+        'verificationSignature', 'renewalReminderDaysBefore',
+        'dismissedNoticeForPeriod', 'createdAt', 'updatedAt'
+      ])
+      && data.uid is string && data.uid == request.auth.uid && data.uid == userId && isValidId(data.uid)
+      && data.plan in ['free_trial', 'monthly', 'annual']
+      && data.status in ['trialing', 'active', 'cancelled', 'expired']
+      && data.priceUsd is number && data.priceUsd >= 0 && data.priceUsd <= 12
+      && data.billingCycle in ['trial', 'monthly', 'annual']
+      && data.activatedAtIso is string && data.activatedAtIso.size() >= 10 && data.activatedAtIso.size() <= 40
+      && data.expiresAtIso is string && data.expiresAtIso.size() >= 10 && data.expiresAtIso.size() <= 40
+      && data.autoRenew is bool
+      && data.autoRenewConsentAtIso is string && data.autoRenewConsentAtIso.size() <= 40
+      && data.paymentStatus in ['trial_active', 'paid', 'pending', 'cancelled', 'expired']
+      && data.paymentMethodLabel is string && data.paymentMethodLabel.size() <= 80
+      && data.lastTransactionId is string && data.lastTransactionId.size() <= 128
+      && data.verificationSignature is string && data.verificationSignature.size() <= 160
+      && data.renewalReminderDaysBefore is int && data.renewalReminderDaysBefore >= 1 && data.renewalReminderDaysBefore <= 14
+      && data.dismissedNoticeForPeriod is string && data.dismissedNoticeForPeriod.size() <= 80
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentTransaction(data) {
+      return data.keys().hasAll([
+        'ownerId', 'plan', 'amountUsd', 'currency', 'status',
+        'paymentMethodLabel', 'autoRenewConsented', 'verificationMode',
+        'verificationSignature', 'paidAtIso', 'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'plan', 'amountUsd', 'currency', 'status',
+        'paymentMethodLabel', 'autoRenewConsented', 'verificationMode',
+        'verificationSignature', 'paidAtIso', 'createdAt'
+      ])
+      && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+      && data.plan in ['monthly', 'annual']
+      && data.amountUsd is number && data.amountUsd > 0 && data.amountUsd <= 12
+      && data.currency is string && data.currency.size() >= 3 && data.currency.size() <= 10
+      && data.status in ['verified', 'failed']
+      && data.paymentMethodLabel is string && data.paymentMethodLabel.size() >= 1 && data.paymentMethodLabel.size() <= 80
+      && data.autoRenewConsented is bool
+      && data.verificationMode in ['stripe_live', 'verified_checkout']
+      && data.verificationSignature is string && data.verificationSignature.size() >= 16 && data.verificationSignature.size() <= 160
+      && data.paidAtIso is string && data.paidAtIso.size() >= 10 && data.paidAtIso.size() <= 40
+      && data.createdAt is timestamp;
+    }
+
+    function isValidActivityLog(data) {
+      return data.keys().hasAll(['ownerId', 'category', 'action', 'detail', 'createdAt'])
+      && data.keys().hasOnly(['ownerId', 'category', 'action', 'detail', 'createdAt'])
+      && data.ownerId is string && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+      && data.category in ['personal', 'business', 'system']
+      && data.action is string && data.action.size() >= 1 && data.action.size() <= 160
+      && data.detail is string && data.detail.size() <= 300
+      && data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // Health-check test connection document
+    match /test/{docId} {
+      allow get: if isSignedIn() && docId == 'connection';
+    }
+
+    // Private User Profile & Settings
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'email', 'displayName', 'photoURL', 'categoryMode',
+          'voiceBriefingEnabled', 'voiceName', 'reminderDaysBefore',
+          'autoSendEnabled', 'defaultPersonalChannel', 'defaultBusinessChannel',
+          'favoriteMessageIds', 'webhookUrl', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // Personal Contacts
+    match /personal_contacts/{contactId} {
+      allow get: if isSignedIn() && isValidId(contactId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(contactId)
+        && isValidPersonalContact(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(contactId)
+        && existing().ownerId == request.auth.uid
+        && isValidPersonalContact(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'relationship', 'importantDate', 'importantDateLabel',
+          'importantDateYear', 'memories', 'phone', 'email', 'socialMedia',
+          'giftIdeas', 'location', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser() && isValidId(contactId) && existing().ownerId == request.auth.uid;
+    }
+
+    // Business Contacts
+    match /business_contacts/{contactId} {
+      allow get: if isSignedIn() && isValidId(contactId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(contactId)
+        && isValidBusinessContact(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(contactId)
+        && existing().ownerId == request.auth.uid
+        && isValidBusinessContact(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'businessName', 'relationship', 'importantDate',
+          'importantDateLabel', 'importantDateYear', 'businessNotes', 'phone',
+          'email', 'channels', 'accountTier', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser() && isValidId(contactId) && existing().ownerId == request.auth.uid;
+    }
+
+    // Special Occasions
+    match /occasions/{occasionId} {
+      allow get: if isSignedIn() && isValidId(occasionId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(occasionId)
+        && isValidSpecialOccasion(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && contactExistsForCategory(incoming().category, incoming().contactId);
+      allow update: if isVerifiedUser()
+        && isValidId(occasionId)
+        && existing().ownerId == request.auth.uid
+        && isValidSpecialOccasion(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().category == existing().category
+        && incoming().contactId == existing().contactId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'contactName', 'title', 'occasionType', 'monthDay', 'year',
+          'notes', 'reminderDaysBefore', 'autoSend', 'preferredChannel', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser() && isValidId(occasionId) && existing().ownerId == request.auth.uid;
+    }
+
+    // Personalized AI Messages
+    match /messages/{messageId} {
+      allow get: if isSignedIn() && isValidId(messageId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(messageId)
+        && isValidOccasionMessage(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && contactExistsForCategory(incoming().category, incoming().contactId)
+        && exists(/databases/$(database)/documents/occasions/$(incoming().occasionId))
+        && get(/databases/$(database)/documents/occasions/$(incoming().occasionId)).data.ownerId == request.auth.uid;
+      allow update: if isVerifiedUser()
+        && isValidId(messageId)
+        && existing().ownerId == request.auth.uid
+        && existing().status != 'sent'
+        && isValidOccasionMessage(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().category == existing().category
+        && incoming().contactId == existing().contactId
+        && incoming().occasionId == existing().occasionId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (incoming().status in ['draft', 'approved', 'scheduled'] && incoming().diff(existing()).affectedKeys().hasOnly([
+            'channel', 'subject', 'body', 'tone', 'status', 'scheduledFor', 'deliveryMode', 'updatedAt'
+          ])) ||
+          (incoming().status == 'sent' && incoming().diff(existing()).affectedKeys().hasOnly([
+            'channel', 'subject', 'body', 'tone', 'status', 'scheduledFor', 'deliveryMode', 'updatedAt'
+          ]))
+        );
+      allow delete: if isVerifiedUser() && isValidId(messageId) && existing().ownerId == request.auth.uid;
+    }
+
+    // Automated Date/Time Scheduled Message Triggers
+    match /scheduled_triggers/{triggerId} {
+      allow get: if isSignedIn() && isValidId(triggerId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(triggerId)
+        && isValidScheduledTrigger(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          incoming().category == 'custom' ||
+          (isValidId(incoming().contactId) && contactExistsForCategory(incoming().category, incoming().contactId))
+        );
+      allow update: if isVerifiedUser()
+        && isValidId(triggerId)
+        && existing().ownerId == request.auth.uid
+        && existing().status != 'delivered'
+        && existing().status != 'cancelled'
+        && isValidScheduledTrigger(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (incoming().status in ['scheduled', 'paused', 'cancelled'] && incoming().diff(existing()).affectedKeys().hasOnly([
+            'category', 'contactId', 'contactName', 'recipientEmail', 'recipientPhone',
+            'recipientSocial', 'channel', 'subject', 'body', 'libraryMessageId',
+            'scheduledAtIso', 'scheduledUtcMs', 'timezoneName', 'isActive', 'status',
+            'deliveryNote', 'updatedAt'
+          ])) ||
+          (incoming().status in ['triggered', 'delivered', 'failed'] && incoming().diff(existing()).affectedKeys().hasOnly([
+            'isActive', 'status', 'deliveryMethod', 'deliveryNote',
+            'lastAttemptAtIso', 'deliveredAtIso', 'updatedAt'
+          ]))
+        );
+      allow delete: if isVerifiedUser() && isValidId(triggerId) && existing().ownerId == request.auth.uid;
+    }
+
+    // Private Subscription & Free Trial Records
+    match /subscriptions/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserSubscription(incoming(), userId)
+        && incoming().plan == 'free_trial'
+        && incoming().status == 'trialing'
+        && incoming().priceUsd == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserSubscription(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Verified paid plan activation or switch (requires transaction ID & server signature)
+          (
+            incoming().plan in ['monthly', 'annual']
+            && incoming().lastTransactionId.size() > 0
+            && incoming().verificationSignature.size() >= 16
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'plan', 'status', 'priceUsd', 'billingCycle', 'activatedAtIso',
+              'expiresAtIso', 'autoRenew', 'autoRenewConsentAtIso', 'paymentStatus',
+              'paymentMethodLabel', 'lastTransactionId', 'verificationSignature',
+              'dismissedNoticeForPeriod', 'updatedAt'
+            ])
+          ) ||
+          // Action: Manage renewal consent, reminder days, notice dismissal, or cancel/reactivate existing paid cycle
+          (
+            incoming().plan == existing().plan
+            && incoming().priceUsd == existing().priceUsd
+            && incoming().billingCycle == existing().billingCycle
+            && (
+              incoming().status in ['cancelled', 'expired'] ||
+              incoming().status == existing().status ||
+              (existing().plan in ['monthly', 'annual'] && existing().lastTransactionId.size() > 0 && existing().verificationSignature.size() >= 16 && incoming().status == 'active')
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'autoRenew', 'autoRenewConsentAtIso', 'paymentStatus',
+              'renewalReminderDaysBefore', 'dismissedNoticeForPeriod', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if false;
+    }
+
+    // Verified Billing Transaction Receipts (Append-Only)
+    match /payment_transactions/{transactionId} {
+      allow get: if isSignedIn() && isValidId(transactionId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(transactionId)
+        && isValidPaymentTransaction(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // Activity Logs
+    match /activities/{activityId} {
+      allow get: if isSignedIn() && isValidId(activityId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+      allow create: if isVerifiedUser()
+        && isValidId(activityId)
+        && isValidActivityLog(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isVerifiedUser() && isValidId(activityId) && existing().ownerId == request.auth.uid;
+    }
+  }
+}

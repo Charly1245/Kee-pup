@@ -267,11 +267,16 @@ export interface AgentRecommendedLibraryMessage {
   recipientId: string;
 }
 
+export interface ScannedContactCandidate extends AgentExtractedData {
+  category: ContactCategory;
+  missingFields: string[];
+}
+
 export interface AgentChatMessage {
   id: string;
   role: 'user' | 'assistant';
   text: string;
-  actionType?: 'add' | 'update' | 'retrieve' | 'recommend_message' | 'chat';
+  actionType?: 'add' | 'update' | 'retrieve' | 'recommend_message' | 'scan_list' | 'chat';
   targetContactId?: string;
   extracted?: AgentExtractedData;
   category?: ContactCategory;
@@ -281,6 +286,9 @@ export interface AgentChatMessage {
   updatedApplied?: boolean;
   matchedRecords?: AgentMatchedRecord[];
   recommendedMessage?: AgentRecommendedLibraryMessage;
+  scannedContacts?: ScannedContactCandidate[];
+  scannedImagePreview?: string;
+  savedScannedCount?: number;
 }
 
 export interface RelationshipInsight {

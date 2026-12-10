@@ -8,6 +8,7 @@ import type {
   ContactCategory,
   PersonalContact,
   RelationshipInsight,
+  ScannedContactCandidate,
   SpecialOccasion,
   VoiceName,
 } from '../types';
@@ -23,6 +24,30 @@ export interface AgentParseResponse {
   extracted: AgentExtractedData;
   matchedRecords?: AgentMatchedRecord[];
   recommendedMessage?: AgentRecommendedLibraryMessage;
+}
+
+export async function scanContactsFromImage(params: {
+  imageBase64: string;
+  mimeType: string;
+  allowedMode: CategoryMode;
+  userHint?: string;
+}): Promise<{ reply: string; contacts: ScannedContactCandidate[] }> {
+  const res = await fetch('/api/ai/scan-contacts-image', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      ...params,
+      allowedMode: params.allowedMode === 'unset' ? 'both' : params.allowedMode,
+    }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.error || 'Failed to scan contacts from photo.');
+  }
+  return {
+    reply: String(data.reply || ''),
+    contacts: Array.isArray(data.contacts) ? data.contacts : [],
+  };
 }
 
 export async function parseWithAgent(

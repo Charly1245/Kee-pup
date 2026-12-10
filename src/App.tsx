@@ -36,11 +36,13 @@ import {
 import {
   fetchServerCapabilities,
   removeTriggerFromServer,
+  syncOccasionRemindersWithServer,
   syncTriggersWithServer,
   verifySubscriptionPayment,
   type ServerCapabilities,
   type VerifiedSubscriptionPayment,
 } from './services/automationService';
+import { initPwaServiceWorker } from './services/pushService';
 import type {
   ActivityLog,
   BusinessContact,
@@ -67,6 +69,7 @@ import { SettingsView } from './components/SettingsView';
 import { AddContactModal } from './components/AddContactModal';
 import { ContactProfileModal } from './components/ContactProfileModal';
 import { MessageComposerModal } from './components/MessageComposerModal';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 
 const COMPANION_MARK_SRC = '/src/assets/images/keepup_companion_mark_1796756545469.jpg';
 
@@ -84,6 +87,8 @@ const DEFAULT_CAPABILITIES: ServerCapabilities = {
   emailGatewayReady: false,
   smsGatewayReady: false,
   stripeLiveReady: false,
+  webPushReady: true,
+  subscribedDevicesCount: 0,
 };
 
 function KeePupShell() {
@@ -204,6 +209,7 @@ function KeePupShell() {
   }, []);
 
   useEffect(() => {
+    initPwaServiceWorker();
     void testConnection();
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       setUser(firebaseUser);
@@ -284,6 +290,12 @@ function KeePupShell() {
       clearInterval(intervalId);
     };
   }, [user, profile, syncWithServer]);
+
+  // Keep server-side occasion push reminder index synced for out-of-app notifications
+  useEffect(() => {
+    if (!user || !profile) return;
+    void syncOccasionRemindersWithServer(occasions);
+  }, [user, profile, occasions]);
 
   const refreshWorkspace = async (uid: string) => {
     const data = await loadAllUserData(uid);
@@ -661,19 +673,22 @@ function KeePupShell() {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              setAddModalCategory(
-                profile.categoryMode === 'business' ? 'business' : 'personal',
-              );
-              setAddModalOpen(true);
-            }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-teal-700 text-white text-xs font-semibold rounded-lg hover:bg-teal-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Quick Add Contact</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton compact />
+            <button
+              type="button"
+              onClick={() => {
+                setAddModalCategory(
+                  profile.categoryMode === 'business' ? 'business' : 'personal',
+                );
+                setAddModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-teal-700 text-white text-xs font-semibold rounded-lg hover:bg-teal-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Quick Add Contact</span>
+            </button>
+          </div>
         </header>
 
         <main className="flex-1 p-6 lg:p-8 max-w-6xl w-full mx-auto">
@@ -773,6 +788,9 @@ function KeePupShell() {
               onUpdateTrigger={handleUpdateTrigger}
               onDeleteTrigger={handleDeleteTrigger}
               onSyncTriggersNow={syncWithServer}
+              onDevicesCountChange={(count) =>
+                setCapabilities((prev) => ({ ...prev, subscribedDevicesCount: count }))
+              }
             />
           )}
 
@@ -788,6 +806,9 @@ function KeePupShell() {
               onActivatePaidPlan={handleActivatePaidPlan}
               onUpdateSubscription={handleUpdateSubscription}
               onSignOut={handleSignOut}
+              onDevicesCountChange={(count) =>
+                setCapabilities((prev) => ({ ...prev, subscribedDevicesCount: count }))
+              }
             />
           )}
         </main>
@@ -834,6 +855,8 @@ function KeePupShell() {
         defaultAutoSend={profile.autoSendEnabled}
         onSaveMessage={handleSaveMessage}
       />
+
+      <OfflineIndicator />
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import { auth } from '../firebase';
-import type { ScheduledTrigger } from '../types';
+import type { ScheduledTrigger, SpecialOccasion } from '../types';
 
 async function getAuthHeaders(): Promise<Record<string, string>> {
   const token = await auth.currentUser?.getIdToken();
@@ -14,6 +14,8 @@ export interface ServerCapabilities {
   emailGatewayReady: boolean;
   smsGatewayReady: boolean;
   stripeLiveReady: boolean;
+  webPushReady?: boolean;
+  subscribedDevicesCount?: number;
 }
 
 export async function fetchServerCapabilities(): Promise<ServerCapabilities> {
@@ -25,9 +27,31 @@ export async function fetchServerCapabilities(): Promise<ServerCapabilities> {
       emailGatewayReady: false,
       smsGatewayReady: false,
       stripeLiveReady: false,
+      webPushReady: true,
+      subscribedDevicesCount: 0,
     };
   }
   return res.json();
+}
+
+export async function syncOccasionRemindersWithServer(
+  occasions: SpecialOccasion[],
+): Promise<void> {
+  const headers = await getAuthHeaders();
+  await fetch('/api/notifications/sync-occasions', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      occasions: occasions.map((o) => ({
+        id: o.id,
+        category: o.category,
+        title: o.title,
+        contactName: o.contactName,
+        monthDay: o.monthDay,
+        reminderDaysBefore: o.reminderDaysBefore,
+      })),
+    }),
+  });
 }
 
 export async function syncTriggersWithServer(

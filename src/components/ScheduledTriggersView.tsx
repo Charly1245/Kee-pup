@@ -1,7 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Bell,
-  BellRing,
   Check,
   Clock,
   Copy,
@@ -38,6 +36,7 @@ import {
   testAutomationWebhook,
   type ServerCapabilities,
 } from '../services/automationService';
+import { OutOfAppNotificationsCard } from './OutOfAppNotificationsCard';
 
 interface ScheduledTriggersViewProps {
   categoryMode: CategoryMode;
@@ -90,6 +89,7 @@ interface ScheduledTriggersViewProps {
   ) => Promise<void>;
   onDeleteTrigger: (triggerId: string) => Promise<void>;
   onSyncNow: () => Promise<void>;
+  onDevicesCountChange?: (count: number) => void;
 }
 
 function getDefaultDateAndTime(): { date: string; time: string } {
@@ -130,6 +130,7 @@ export const ScheduledTriggersView: React.FC<ScheduledTriggersViewProps> = ({
   onUpdateTrigger,
   onDeleteTrigger,
   onSyncNow,
+  onDevicesCountChange,
 }) => {
   const allContacts: {
     key: string;
@@ -211,12 +212,7 @@ export const ScheduledTriggersView: React.FC<ScheduledTriggersViewProps> = ({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
 
-  // Permissions & Webhook state
-  const [notifPerm, setNotifPerm] = useState<NotificationPermission>(
-    typeof window !== 'undefined' && 'Notification' in window
-      ? Notification.permission
-      : 'default',
-  );
+  // Webhook state
   const [webhookInput, setWebhookInput] = useState(webhookUrl);
   const [savingWebhook, setSavingWebhook] = useState(false);
   const [testingWebhook, setTestingWebhook] = useState(false);
@@ -494,12 +490,6 @@ export const ScheduledTriggersView: React.FC<ScheduledTriggersViewProps> = ({
       deliveryNote: 'Cancelled before scheduled delivery.',
     });
     setConfirmationMsg(`Cancelled scheduled message for ${trg.contactName}.`);
-  };
-
-  const handleRequestNotifPermission = async () => {
-    if (!('Notification' in window)) return;
-    const perm = await Notification.requestPermission();
-    setNotifPerm(perm);
   };
 
   const handleSaveWebhook = async () => {
@@ -1087,14 +1077,20 @@ export const ScheduledTriggersView: React.FC<ScheduledTriggersViewProps> = ({
         )}
       </section>
 
-      {/* Permissions, Webhook & Delivery Limitations */}
+      {/* Out-of-App Push Notifications */}
+      <OutOfAppNotificationsCard
+        subscribedDevicesCount={capabilities.subscribedDevicesCount}
+        onDevicesCountChange={onDevicesCountChange}
+      />
+
+      {/* Webhook & Delivery Limitations */}
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
           <div className="flex items-start justify-between gap-3">
             <div>
               <h3 className="font-display text-sm font-semibold text-slate-900 flex items-center gap-1.5">
                 <Link2 className="w-4 h-4 text-teal-700" />
-                <span>Automation Webhook &amp; Browser Alerts</span>
+                <span>Automation Webhook Bridge</span>
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
                 Connect Zapier, Make, n8n, or your own HTTPS endpoint to forward scheduled
@@ -1133,29 +1129,6 @@ export const ScheduledTriggersView: React.FC<ScheduledTriggersViewProps> = ({
               </button>
             </div>
             {webhookStatus && <p className="text-xs text-teal-700">{webhookStatus}</p>}
-          </div>
-
-          <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2 text-xs text-slate-700">
-              {notifPerm === 'granted' ? (
-                <BellRing className="w-4 h-4 text-green-700 shrink-0" />
-              ) : (
-                <Bell className="w-4 h-4 text-amber-600 shrink-0" />
-              )}
-              <span>
-                Browser Trigger Alerts:{' '}
-                <strong className="capitalize">{notifPerm}</strong>
-              </span>
-            </div>
-            {notifPerm !== 'granted' && (
-              <button
-                type="button"
-                onClick={() => void handleRequestNotifPermission()}
-                className="px-3 py-1.5 text-xs font-semibold text-teal-800 bg-teal-50 border border-teal-200 rounded-lg hover:bg-teal-100 cursor-pointer"
-              >
-                Allow Notifications
-              </button>
-            )}
           </div>
         </div>
 

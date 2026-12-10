@@ -13,6 +13,7 @@ import type {
   VerifiedSubscriptionPayment,
 } from '../services/automationService';
 import { SubscriptionSection } from './SubscriptionSection';
+import { OutOfAppNotificationsCard } from './OutOfAppNotificationsCard';
 
 interface SettingsViewProps {
   profile: UserProfile;
@@ -34,6 +35,7 @@ interface SettingsViewProps {
     }>,
   ) => Promise<void>;
   onSignOut: () => Promise<void>;
+  onDevicesCountChange?: (count: number) => void;
 }
 
 const VOICES: { id: VoiceName; label: string }[] = [
@@ -55,6 +57,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onActivatePaidPlan,
   onUpdateSubscription,
   onSignOut,
+  onDevicesCountChange,
 }) => {
   const [categoryMode, setCategoryMode] = useState<CategoryMode>(profile.categoryMode);
   const [voiceBriefingEnabled, setVoiceBriefingEnabled] = useState(profile.voiceBriefingEnabled);
@@ -153,6 +156,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           onUpdateSubscription={onUpdateSubscription}
         />
       )}
+
+      {/* Out-of-App Push Notifications & Device Install */}
+      <OutOfAppNotificationsCard
+        subscribedDevicesCount={capabilities.subscribedDevicesCount}
+        onDevicesCountChange={onDevicesCountChange}
+      />
 
       <form onSubmit={handleSave} className="space-y-6 pt-2 border-t border-slate-200">
         {/* Category Mode */}

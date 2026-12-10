@@ -106,6 +106,7 @@ interface SpecialMessagesViewProps {
   ) => Promise<void>;
   onDeleteTrigger: (triggerId: string) => Promise<void>;
   onSyncTriggersNow: () => Promise<void>;
+  onDevicesCountChange?: (count: number) => void;
 }
 
 const TONE_OPTIONS: ('All' | MessageTone)[] = [
@@ -146,6 +147,7 @@ export const SpecialMessagesView: React.FC<SpecialMessagesViewProps> = ({
   onUpdateTrigger,
   onDeleteTrigger,
   onSyncTriggersNow,
+  onDevicesCountChange,
 }) => {
   const [internalSubTab, setInternalSubTab] = useState<'library' | 'triggers'>('library');
   const subTab = activeSubTab ?? internalSubTab;
@@ -470,6 +472,7 @@ export const SpecialMessagesView: React.FC<SpecialMessagesViewProps> = ({
           onUpdateTrigger={onUpdateTrigger}
           onDeleteTrigger={onDeleteTrigger}
           onSyncNow={onSyncTriggersNow}
+          onDevicesCountChange={onDevicesCountChange}
         />
       ) : (
         <>

@@ -1,14 +1,17 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  Camera,
   Check,
   CheckCircle2,
   Copy,
+  ImagePlus,
   Mic,
   RefreshCw,
   RotateCcw,
   Send,
   Square,
   UserPlus,
+  X,
 } from 'lucide-react';
 import type {
   AgentChatMessage,
@@ -18,9 +21,14 @@ import type {
   ContactCategory,
   OccasionType,
   PersonalContact,
+  ScannedContactCandidate,
   SpecialOccasion,
 } from '../types';
-import { parseWithAgent, transcribeVoiceNote } from '../services/aiService';
+import {
+  parseWithAgent,
+  scanContactsFromImage,
+  transcribeVoiceNote,
+} from '../services/aiService';
 import { formatMonthDayFull, isValidMonthDay } from '../utils/dates';
 
 interface AIAgentViewProps {
@@ -63,8 +71,12 @@ interface AIAgentViewProps {
 const INITIAL_MESSAGE: AgentChatMessage = {
   id: 'welcome',
   role: 'assistant',
-  text: 'I am connected directly to your Personal Contacts Table, Business Contacts Table, Special Occasions Table, and Special Messages Library. Ask me to add a new row, update an existing row, look up dates/details, or recommend a personalized message.',
+  text: 'I am connected directly to your Personal Contacts Table, Business Contacts Table, Special Occasions Table, and Special Messages Library. Type, record a voice note, or use the Camera to snap a photo of a friends or customer list—I will extract every entry and add it to People & Contacts.',
 };
+
+interface EditableScannedRow extends ScannedContactCandidate {
+  included: boolean;
+}
 
 export const AIAgentView: React.FC<AIAgentViewProps> = ({
   categoryMode,
@@ -85,8 +97,245 @@ export const AIAgentView: React.FC<AIAgentViewProps> = ({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Batch editable rows keyed by assistant message id
+  const [scannedDrafts, setScannedDrafts] = useState<Record<string, EditableScannedRow[]>>({});
+
+  // Camera & List Scanner Modal state
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [cameraActive, setCameraActive] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [capturedDataUrl, setCapturedDataUrl] = useState<string | null>(null);
+  const [capturedMimeType, setCapturedMimeType] = useState<string>('image/jpeg');
+  const [scannerHint, setScannerHint] = useState('');
+  const [scanningImage, setScanningImage] = useState(false);
+
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const cameraStreamRef = useRef<MediaStream | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const stopCameraStream = () => {
+    if (cameraStreamRef.current) {
+      cameraStreamRef.current.getTracks().forEach((t) => t.stop());
+      cameraStreamRef.current = null;
+    }
+    setCameraActive(false);
+  };
+
+  useEffect(() => {
+    return () => {
+      stopCameraStream();
+    };
+  }, []);
+
+  const startLiveCamera = async () => {
+    setCameraError(null);
+    setCapturedDataUrl(null);
+    stopCameraStream();
+    try {
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' } },
+          audio: false,
+        });
+      } catch {
+        stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      }
+      cameraStreamRef.current = stream;
+      setCameraActive(true);
+      requestAnimationFrame(() => {
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          void videoRef.current.play();
+        }
+      });
+    } catch {
+      setCameraError(
+        'Camera access was blocked or unavailable on this device. You can still upload a photo or screenshot of your list below.',
+      );
+    }
+  };
+
+  const captureCameraFrame = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    const width = video.videoWidth || 1280;
+    const height = video.videoHeight || 720;
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(video, 0, 0, width, height);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+    setCapturedDataUrl(dataUrl);
+    setCapturedMimeType('image/jpeg');
+    stopCameraStream();
+  };
+
+  const handleFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setCameraError(null);
+    stopCameraStream();
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = String(reader.result || '');
+      if (result) {
+        setCapturedDataUrl(result);
+        setCapturedMimeType(file.type || 'image/jpeg');
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  const closeScannerModal = () => {
+    stopCameraStream();
+    setScannerOpen(false);
+    setCapturedDataUrl(null);
+    setScannerHint('');
+    setCameraError(null);
+  };
+
+  const handleScanCapturedList = async () => {
+    if (!capturedDataUrl) return;
+    setScanningImage(true);
+    setCameraError(null);
+    setError(null);
+
+    const userMsgId = `u_scan_${Date.now()}`;
+    const userMsg: AgentChatMessage = {
+      id: userMsgId,
+      role: 'user',
+      text: scannerHint.trim()
+        ? `Scanned contact list photo (${scannerHint.trim()})`
+        : 'Scanned friends / customer list photo via camera',
+      scannedImagePreview: capturedDataUrl,
+    };
+
+    try {
+      const res = await scanContactsFromImage({
+        imageBase64: capturedDataUrl,
+        mimeType: capturedMimeType,
+        allowedMode: categoryMode,
+        userHint: scannerHint,
+      });
+
+      const assistantMsgId = `a_scan_${Date.now()}`;
+      const assistantMsg: AgentChatMessage = {
+        id: assistantMsgId,
+        role: 'assistant',
+        actionType: 'scan_list',
+        text:
+          res.reply ||
+          (res.contacts.length > 0
+            ? `Extracted ${res.contacts.length} contact${res.contacts.length === 1 ? '' : 's'} from your photo. Review and click Add Selected to People & Contacts below.`
+            : 'I could not clearly read any names from that image. Try retaking the photo in bright light with crisp text.'),
+        scannedContacts: res.contacts,
+      };
+
+      setScannedDrafts((prev) => ({
+        ...prev,
+        [assistantMsgId]: res.contacts.map((c) => ({
+          ...c,
+          included: Boolean(c.name?.trim()),
+        })),
+      }));
+
+      setMessages((prev) => [...prev, userMsg, assistantMsg]);
+      closeScannerModal();
+    } catch (err) {
+      setCameraError(err instanceof Error ? err.message : 'Unable to scan image.');
+    } finally {
+      setScanningImage(false);
+    }
+  };
+
+  const updateDraftField = (
+    msgId: string,
+    index: number,
+    patch: Partial<EditableScannedRow>,
+  ) => {
+    setScannedDrafts((prev) => ({
+      ...prev,
+      [msgId]: (prev[msgId] || []).map((row, idx) =>
+        idx === index ? { ...row, ...patch } : row,
+      ),
+    }));
+  };
+
+  const handleSaveScannedBatch = async (msgId: string) => {
+    const rows = (scannedDrafts[msgId] || []).filter((r) => r.included && r.name.trim());
+    if (rows.length === 0) {
+      setError('Select at least one extracted contact with a name before adding.');
+      return;
+    }
+
+    setSavingMsgId(msgId);
+    setError(null);
+    let savedCount = 0;
+
+    try {
+      for (const row of rows) {
+        const finalDate = isValidMonthDay(row.importantDate) ? row.importantDate : '01-01';
+        const finalLabel =
+          row.importantDateLabel ||
+          (isValidMonthDay(row.importantDate) ? row.occasionType || 'Birthday' : 'Date TBD');
+        const targetCategory: ContactCategory =
+          categoryMode === 'personal'
+            ? 'personal'
+            : categoryMode === 'business'
+              ? 'business'
+              : row.category === 'business'
+                ? 'business'
+                : 'personal';
+
+        if (targetCategory === 'personal') {
+          await onSavePersonal({
+            name: row.name.trim(),
+            relationship: row.relationship || 'Friend',
+            importantDate: finalDate,
+            importantDateLabel: finalLabel,
+            importantDateYear: row.importantDateYear || '',
+            occasionType: row.occasionType || 'Birthday',
+            memories: row.notesOrMemories || '',
+            phone: row.phone || '',
+            email: row.email || '',
+            socialMedia: row.socialOrChannels || '',
+            giftIdeas: row.giftIdeasOrTier || '',
+            location: row.location || '',
+          });
+        } else {
+          await onSaveBusiness({
+            name: row.name.trim(),
+            businessName: row.businessName || '',
+            relationship: row.relationship || 'Customer',
+            importantDate: finalDate,
+            importantDateLabel: finalLabel,
+            importantDateYear: row.importantDateYear || '',
+            occasionType: row.occasionType || 'Customer Milestone',
+            businessNotes: row.notesOrMemories || '',
+            phone: row.phone || '',
+            email: row.email || '',
+            channels: row.socialOrChannels || '',
+            accountTier: row.giftIdeasOrTier || 'Active',
+          });
+        }
+        savedCount += 1;
+      }
+
+      setMessages((prev) =>
+        prev.map((m) => (m.id === msgId ? { ...m, savedScannedCount: savedCount } : m)),
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save scanned contacts.');
+    } finally {
+      setSavingMsgId(null);
+    }
+  };
 
   const sendMessageText = async (rawText: string) => {
     const trimmed = rawText.trim();
@@ -328,6 +577,7 @@ export const AIAgentView: React.FC<AIAgentViewProps> = ({
 
   const resetChat = () => {
     setMessages([INITIAL_MESSAGE]);
+    setScannedDrafts({});
     setInput('');
     setError(null);
   };
@@ -345,25 +595,38 @@ export const AIAgentView: React.FC<AIAgentViewProps> = ({
         <div>
           <h1 className="font-display text-2xl font-bold text-slate-900">AI Relationship Agent</h1>
           <p className="mt-1 text-sm text-slate-600">
-            Speak or type to add new table rows, update existing rows, retrieve table data, or
-            recommend personalized wishes from the Special Messages library.
+            Speak, type, or use the Camera to scan a friends or customer list—Kee Pup adds every
+            person into People &amp; Contacts.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={resetChat}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 w-fit cursor-pointer"
-        >
-          <RotateCcw className="w-3.5 h-3.5" />
-          <span>New Conversation</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setScannerOpen(true);
+              void startLiveCamera();
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-teal-700 rounded-lg hover:bg-teal-800 cursor-pointer"
+          >
+            <Camera className="w-3.5 h-3.5" />
+            <span>Scan List with Camera</span>
+          </button>
+          <button
+            type="button"
+            onClick={resetChat}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 w-fit cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>New Conversation</span>
+          </button>
+        </div>
       </div>
 
       <div className="bg-white border border-slate-200 rounded-xl flex flex-col min-h-[540px] max-h-[72vh]">
         {messages.length === 1 && (
           <div className="px-6 pt-5 pb-3 border-b border-slate-100">
             <p className="text-xs font-medium text-slate-500 mb-2">
-              Try adding, querying, updating, or requesting a message:
+              Try adding, querying, updating, or scanning a photo of your contact list:
             </p>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
               {examplePrompts.map((prompt, idx) => (
@@ -388,6 +651,7 @@ export const AIAgentView: React.FC<AIAgentViewProps> = ({
               (msg.actionType === 'add' || msg.actionType === 'update' || !msg.actionType) &&
               msg.extracted &&
               msg.extracted.name;
+            const batchRows = scannedDrafts[msg.id] || [];
 
             return (
               <div
@@ -401,8 +665,243 @@ export const AIAgentView: React.FC<AIAgentViewProps> = ({
                       : 'bg-slate-100 text-slate-900 border border-slate-200'
                   }`}
                 >
-                  {msg.text}
+                  {msg.scannedImagePreview && (
+                    <img
+                      src={msg.scannedImagePreview}
+                      alt="Captured contact list"
+                      className="mb-2 max-h-40 rounded-lg border border-slate-700 object-contain"
+                    />
+                  )}
+                  <p>{msg.text}</p>
                 </div>
+
+                {/* Scanned Photo Contact List Batch Importer */}
+                {!isUser && msg.actionType === 'scan_list' && batchRows.length > 0 && (
+                  <div className="mt-3 max-w-4xl w-full bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-semibold text-teal-700">
+                          Camera Scan Extraction ({batchRows.length} detected)
+                        </p>
+                        <h3 className="font-display text-base font-semibold text-slate-900">
+                          Review &amp; Add to People &amp; Contacts
+                        </h3>
+                      </div>
+                      {msg.savedScannedCount ? (
+                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-green-700">
+                          <CheckCircle2 className="w-4 h-4" />
+                          <span>
+                            Added {msg.savedScannedCount} contact
+                            {msg.savedScannedCount === 1 ? '' : 's'} to People &amp; Contacts
+                          </span>
+                        </span>
+                      ) : (
+                        <span className="text-xs text-slate-500">
+                          Edit any column inline before saving
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="space-y-3">
+                      {batchRows.map((row, idx) => (
+                        <div
+                          key={`${msg.id}_row_${idx}`}
+                          className={`p-3.5 rounded-lg border text-xs space-y-2.5 ${
+                            row.included
+                              ? 'bg-slate-50 border-slate-200'
+                              : 'bg-white border-slate-100 opacity-60'
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <label className="inline-flex items-center gap-2 font-semibold text-slate-900 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                disabled={Boolean(msg.savedScannedCount)}
+                                checked={row.included}
+                                onChange={(e) =>
+                                  updateDraftField(msg.id, idx, { included: e.target.checked })
+                                }
+                                className="w-4 h-4 accent-teal-700 cursor-pointer"
+                              />
+                              <span>Entry #{idx + 1}</span>
+                            </label>
+
+                            {(categoryMode === 'both' || categoryMode === 'unset') && (
+                              <div className="flex items-center gap-1 p-0.5 bg-white border border-slate-200 rounded-lg">
+                                <button
+                                  type="button"
+                                  disabled={Boolean(msg.savedScannedCount)}
+                                  onClick={() =>
+                                    updateDraftField(msg.id, idx, { category: 'personal' })
+                                  }
+                                  className={`px-2.5 py-1 rounded-md font-medium cursor-pointer ${
+                                    row.category === 'personal'
+                                      ? 'bg-slate-900 text-white'
+                                      : 'text-slate-600'
+                                  }`}
+                                >
+                                  Personal
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={Boolean(msg.savedScannedCount)}
+                                  onClick={() =>
+                                    updateDraftField(msg.id, idx, { category: 'business' })
+                                  }
+                                  className={`px-2.5 py-1 rounded-md font-medium cursor-pointer ${
+                                    row.category === 'business'
+                                      ? 'bg-slate-900 text-white'
+                                      : 'text-slate-600'
+                                  }`}
+                                >
+                                  Business
+                                </button>
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+                            <div>
+                              <label className="block text-[11px] text-slate-500 mb-0.5">Name</label>
+                              <input
+                                type="text"
+                                disabled={Boolean(msg.savedScannedCount)}
+                                value={row.name}
+                                onChange={(e) =>
+                                  updateDraftField(msg.id, idx, { name: e.target.value })
+                                }
+                                className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded text-xs"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] text-slate-500 mb-0.5">
+                                Relationship
+                              </label>
+                              <input
+                                type="text"
+                                disabled={Boolean(msg.savedScannedCount)}
+                                value={row.relationship}
+                                onChange={(e) =>
+                                  updateDraftField(msg.id, idx, { relationship: e.target.value })
+                                }
+                                placeholder="Friend / Customer"
+                                className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded text-xs"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] text-slate-500 mb-0.5">
+                                Date (MM-DD)
+                              </label>
+                              <input
+                                type="text"
+                                disabled={Boolean(msg.savedScannedCount)}
+                                value={row.importantDate}
+                                onChange={(e) =>
+                                  updateDraftField(msg.id, idx, { importantDate: e.target.value })
+                                }
+                                placeholder="MM-DD (e.g. 12-15)"
+                                className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded text-xs tabular-nums"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] text-slate-500 mb-0.5">
+                                Phone
+                              </label>
+                              <input
+                                type="text"
+                                disabled={Boolean(msg.savedScannedCount)}
+                                value={row.phone}
+                                onChange={(e) =>
+                                  updateDraftField(msg.id, idx, { phone: e.target.value })
+                                }
+                                placeholder="Phone number"
+                                className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded text-xs"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] text-slate-500 mb-0.5">
+                                Email
+                              </label>
+                              <input
+                                type="text"
+                                disabled={Boolean(msg.savedScannedCount)}
+                                value={row.email}
+                                onChange={(e) =>
+                                  updateDraftField(msg.id, idx, { email: e.target.value })
+                                }
+                                placeholder="Email address"
+                                className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded text-xs"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <div>
+                              <label className="block text-[11px] text-slate-500 mb-0.5">
+                                {row.category === 'business'
+                                  ? 'Business Notes / Customer Preferences'
+                                  : 'Personal Memories / Notes'}
+                              </label>
+                              <input
+                                type="text"
+                                disabled={Boolean(msg.savedScannedCount)}
+                                value={row.notesOrMemories}
+                                onChange={(e) =>
+                                  updateDraftField(msg.id, idx, {
+                                    notesOrMemories: e.target.value,
+                                  })
+                                }
+                                placeholder="Notes extracted from list..."
+                                className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded text-xs"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] text-slate-500 mb-0.5">
+                                Social / Channels / Business Name
+                              </label>
+                              <input
+                                type="text"
+                                disabled={Boolean(msg.savedScannedCount)}
+                                value={
+                                  row.socialOrChannels || row.businessName || ''
+                                }
+                                onChange={(e) =>
+                                  updateDraftField(msg.id, idx, {
+                                    socialOrChannels: e.target.value,
+                                  })
+                                }
+                                placeholder="Handles, channels, company..."
+                                className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded text-xs"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {!msg.savedScannedCount && (
+                      <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-200">
+                        <p className="text-[11px] text-slate-500">
+                          Rows without a visible date will save with Date TBD (01-01) so you can
+                          update them anytime in People &amp; Contacts.
+                        </p>
+                        <button
+                          type="button"
+                          disabled={savingMsgId === msg.id}
+                          onClick={() => void handleSaveScannedBatch(msg.id)}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 bg-teal-700 text-white text-xs font-semibold rounded-lg hover:bg-teal-800 disabled:opacity-50 cursor-pointer shrink-0"
+                        >
+                          <UserPlus className="w-3.5 h-3.5" />
+                          <span>
+                            {savingMsgId === msg.id
+                              ? 'Adding Contacts...'
+                              : `Add Selected (${batchRows.filter((r) => r.included && r.name.trim()).length}) to People & Contacts`}
+                          </span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Matched Table Records for Retrieve */}
                 {!isUser && msg.matchedRecords && msg.matchedRecords.length > 0 && (
@@ -657,29 +1156,42 @@ export const AIAgentView: React.FC<AIAgentViewProps> = ({
 
         <form
           onSubmit={handleSubmit}
-          className="p-4 border-t border-slate-200 bg-slate-50 flex items-center gap-2.5 rounded-b-xl"
+          className="p-4 border-t border-slate-200 bg-slate-50 flex flex-wrap sm:flex-nowrap items-center gap-2 rounded-b-xl"
         >
+          <button
+            type="button"
+            onClick={() => {
+              setScannerOpen(true);
+              void startLiveCamera();
+            }}
+            title="Take a photo of a friends or customer list"
+            className="inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium rounded-lg border bg-white text-slate-700 border-slate-200 hover:bg-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Camera className="w-4 h-4 text-teal-700" />
+            <span>Camera</span>
+          </button>
+
           <button
             type="button"
             onClick={toggleRecording}
             disabled={transcribing}
             title={recording ? 'Stop recording' : 'Record voice note'}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               recording
                 ? 'bg-red-600 text-white border-red-600'
                 : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
             }`}
           >
             {recording ? <Square className="w-3.5 h-3.5" /> : <Mic className="w-4 h-4" />}
-            <span>{recording ? 'Stop' : 'Voice Note'}</span>
+            <span>{recording ? 'Stop' : 'Voice'}</span>
           </button>
 
           <input
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="Add a row, update a contact, ask a table question, or request a message..."
-            className="flex-1 px-3.5 py-2.5 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-teal-700"
+            placeholder="Add a row, update a contact, or ask a table question..."
+            className="flex-1 min-w-[180px] px-3.5 py-2.5 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-teal-700"
           />
 
           <button
@@ -692,6 +1204,139 @@ export const AIAgentView: React.FC<AIAgentViewProps> = ({
           </button>
         </form>
       </div>
+
+      {/* Camera & Photo List Scanner Modal */}
+      {scannerOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-xl max-h-[92vh] flex flex-col overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+              <div>
+                <p className="text-xs font-semibold text-teal-700">AI Vision Contact Scanner</p>
+                <h2 className="font-display text-lg font-bold text-slate-900">
+                  Snap or Upload Friends / Customer List
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={closeScannerModal}
+                className="p-2 text-slate-500 hover:text-slate-900 rounded-lg hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-6 overflow-y-auto space-y-4">
+              <div className="rounded-xl overflow-hidden border border-slate-200 bg-slate-950 aspect-video flex items-center justify-center relative">
+                {capturedDataUrl ? (
+                  <img
+                    src={capturedDataUrl}
+                    alt="Captured list preview"
+                    className="w-full h-full object-contain"
+                  />
+                ) : cameraActive ? (
+                  <video
+                    ref={videoRef}
+                    autoPlay
+                    playsInline
+                    muted
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <div className="text-center p-6 space-y-2">
+                    <Camera className="w-8 h-8 text-slate-400 mx-auto" />
+                    <p className="text-xs text-slate-300">
+                      Point your camera at a notebook, printed roster, business cards, or upload a
+                      screenshot.
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                onChange={handleFileSelected}
+                className="hidden"
+              />
+
+              <div className="flex flex-wrap items-center gap-2">
+                {cameraActive && !capturedDataUrl && (
+                  <button
+                    type="button"
+                    onClick={captureCameraFrame}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-teal-700 text-white text-xs font-semibold rounded-lg hover:bg-teal-800 cursor-pointer"
+                  >
+                    <Camera className="w-4 h-4" />
+                    <span>Take Photo</span>
+                  </button>
+                )}
+
+                {(!cameraActive || capturedDataUrl) && (
+                  <button
+                    type="button"
+                    onClick={() => void startLiveCamera()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 text-white text-xs font-semibold rounded-lg hover:bg-slate-800 cursor-pointer"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>{capturedDataUrl ? 'Retake Photo' : 'Start Camera'}</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white border border-slate-200 text-slate-700 text-xs font-medium rounded-lg hover:bg-slate-50 cursor-pointer"
+                >
+                  <ImagePlus className="w-3.5 h-3.5" />
+                  <span>Upload / Take Picture</span>
+                </button>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Optional Context Note for AI Agent
+                </label>
+                <input
+                  type="text"
+                  value={scannerHint}
+                  onChange={(e) => setScannerHint(e.target.value)}
+                  placeholder="e.g. These are my salon VIP customers or family birthdays"
+                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
+                />
+              </div>
+
+              {cameraError && (
+                <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800">
+                  {cameraError}
+                </div>
+              )}
+            </div>
+
+            <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={closeScannerModal}
+                className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!capturedDataUrl || scanningImage}
+                onClick={() => void handleScanCapturedList()}
+                className="inline-flex items-center gap-1.5 px-5 py-2 bg-teal-700 text-white text-xs font-semibold rounded-lg hover:bg-teal-800 disabled:opacity-50 cursor-pointer"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                <span>
+                  {scanningImage ? 'Reading Contact List...' : 'Extract Contacts into Agent'}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

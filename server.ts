@@ -9,6 +9,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI, Type } from '@google/genai';
+import * as webpush from 'web-push';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -248,6 +249,196 @@ function saveTriggerStore() {
 
 loadTriggerStore();
 
+// --- Web Push (VAPID) Out-of-App Notification Engine ---
+interface StoredPushSubscription {
+  endpoint: string;
+  expirationTime?: number | null;
+  keys: {
+    p256dh: string;
+    auth: string;
+  };
+}
+
+interface StoredOccasionReminder {
+  id: string;
+  ownerId: string;
+  category: string;
+  title: string;
+  contactName: string;
+  monthDay: string;
+  reminderDaysBefore: number;
+  lastNotifiedDateIso: string;
+}
+
+const VAPID_KEYS_PATH = path.resolve(os.tmpdir(), 'keepup_vapid_keys.json');
+const PUSH_SUBS_PATH = path.resolve(os.tmpdir(), 'keepup_push_subscriptions.json');
+const OCCASION_REMINDERS_PATH = path.resolve(os.tmpdir(), 'keepup_occasion_reminders.json');
+
+function loadOrCreateVapidKeys(): { publicKey: string; privateKey: string } {
+  if (process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY) {
+    return {
+      publicKey: process.env.VAPID_PUBLIC_KEY,
+      privateKey: process.env.VAPID_PRIVATE_KEY,
+    };
+  }
+  try {
+    if (fs.existsSync(VAPID_KEYS_PATH)) {
+      const parsed = JSON.parse(fs.readFileSync(VAPID_KEYS_PATH, 'utf8')) as {
+        publicKey?: string;
+        privateKey?: string;
+      };
+      if (parsed.publicKey && parsed.privateKey) {
+        return { publicKey: parsed.publicKey, privateKey: parsed.privateKey };
+      }
+    }
+  } catch {
+    // Regenerate below
+  }
+  const keys = webpush.generateVAPIDKeys();
+  try {
+    fs.writeFileSync(VAPID_KEYS_PATH, JSON.stringify(keys, null, 2), 'utf8');
+  } catch {
+    // Non-fatal in read-only containers
+  }
+  return keys;
+}
+
+const vapidKeys = loadOrCreateVapidKeys();
+webpush.setVapidDetails(
+  process.env.VAPID_SUBJECT || 'mailto:notifications@keepup.app',
+  vapidKeys.publicKey,
+  vapidKeys.privateKey,
+);
+
+let pushSubsStore: Record<string, StoredPushSubscription[]> = {};
+let occasionRemindersStore: Record<string, StoredOccasionReminder> = {};
+
+function loadPushData() {
+  try {
+    if (fs.existsSync(PUSH_SUBS_PATH)) {
+      pushSubsStore = JSON.parse(fs.readFileSync(PUSH_SUBS_PATH, 'utf8')) as Record<
+        string,
+        StoredPushSubscription[]
+      >;
+    }
+  } catch {
+    pushSubsStore = {};
+  }
+  try {
+    if (fs.existsSync(OCCASION_REMINDERS_PATH)) {
+      occasionRemindersStore = JSON.parse(
+        fs.readFileSync(OCCASION_REMINDERS_PATH, 'utf8'),
+      ) as Record<string, StoredOccasionReminder>;
+    }
+  } catch {
+    occasionRemindersStore = {};
+  }
+}
+
+function savePushSubsStore() {
+  try {
+    fs.writeFileSync(PUSH_SUBS_PATH, JSON.stringify(pushSubsStore, null, 2), 'utf8');
+  } catch {
+    // Non-fatal
+  }
+}
+
+function saveOccasionRemindersStore() {
+  try {
+    fs.writeFileSync(
+      OCCASION_REMINDERS_PATH,
+      JSON.stringify(occasionRemindersStore, null, 2),
+      'utf8',
+    );
+  } catch {
+    // Non-fatal
+  }
+}
+
+loadPushData();
+
+async function sendPushToUser(
+  uid: string,
+  payload: { title: string; body: string; url?: string; tag?: string },
+): Promise<{ sent: number; failed: number }> {
+  const subs = pushSubsStore[uid] || [];
+  if (subs.length === 0) return { sent: 0, failed: 0 };
+
+  let sent = 0;
+  let failed = 0;
+  const surviving: StoredPushSubscription[] = [];
+
+  for (const sub of subs) {
+    try {
+      await webpush.sendNotification(sub, JSON.stringify(payload));
+      sent += 1;
+      surviving.push(sub);
+    } catch (err: unknown) {
+      failed += 1;
+      const statusCode = (err as { statusCode?: number })?.statusCode;
+      // Prune permanently expired/unsubscribed endpoints (404 / 410)
+      if (statusCode !== 404 && statusCode !== 410) {
+        surviving.push(sub);
+      }
+    }
+  }
+
+  if (surviving.length !== subs.length) {
+    pushSubsStore[uid] = surviving;
+    savePushSubsStore();
+  }
+  return { sent, failed };
+}
+
+function getDaysUntilMonthDay(monthDay: string): number {
+  const [mmStr, ddStr] = monthDay.split('-');
+  const mm = Number(mmStr);
+  const dd = Number(ddStr);
+  if (!mm || !dd) return 999;
+  const now = new Date();
+  const todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  let next = new Date(now.getFullYear(), mm - 1, dd).getTime();
+  if (next < todayMidnight) {
+    next = new Date(now.getFullYear() + 1, mm - 1, dd).getTime();
+  }
+  return Math.round((next - todayMidnight) / (24 * 60 * 60 * 1000));
+}
+
+async function processDueOccasionRemindersLoop() {
+  const todayIso = new Date().toISOString().slice(0, 10);
+  let changed = false;
+  for (const key of Object.keys(occasionRemindersStore)) {
+    const rec = occasionRemindersStore[key];
+    if (!rec) continue;
+    if (rec.lastNotifiedDateIso === todayIso) continue;
+    const daysUntil = getDaysUntilMonthDay(rec.monthDay);
+    if (daysUntil <= rec.reminderDaysBefore) {
+      const subs = pushSubsStore[rec.ownerId] || [];
+      if (subs.length > 0) {
+        const when =
+          daysUntil === 0
+            ? 'Today'
+            : daysUntil === 1
+              ? 'Tomorrow'
+              : `In ${daysUntil} days`;
+        const res = await sendPushToUser(rec.ownerId, {
+          title: `Kee Pup Reminder: ${rec.title}`,
+          body: `${when} (${rec.monthDay}) — Open Kee Pup to send or schedule a personalized wish for ${rec.contactName}.`,
+          url: '/',
+          tag: `occ-${rec.id}-${todayIso}`,
+        });
+        if (res.sent > 0) {
+          rec.lastNotifiedDateIso = todayIso;
+          changed = true;
+        }
+      }
+    }
+  }
+  if (changed) {
+    saveOccasionRemindersStore();
+  }
+}
+
 async function dispatchDueTrigger(record: ServerTriggerRecord): Promise<void> {
   const nowIso = new Date().toISOString();
   record.lastAttemptAtIso = nowIso;
@@ -409,6 +600,16 @@ async function processDueTriggersLoop() {
       const rec = triggerStore[id];
       if (rec && rec.isActive && rec.status === 'scheduled' && rec.scheduledUtcMs <= now) {
         await dispatchDueTrigger(rec);
+        const postStatus = rec.status as ServerTriggerRecord['status'];
+        void sendPushToUser(rec.ownerId, {
+          title: `Kee Pup Auto-Trigger: ${rec.contactName}`,
+          body:
+            postStatus === 'delivered'
+              ? `${rec.subject} — ${rec.deliveryNote}`
+              : `${rec.subject} is due now (${rec.channel.toUpperCase()}). Tap to review or send.`,
+          url: '/',
+          tag: `trg-${rec.id}`,
+        });
         changed = true;
       }
     }
@@ -495,15 +696,19 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '12mb' }));
 
-  // Start background trigger check every 15 seconds
+  // Start background trigger check every 15 seconds & occasion push check every 60 seconds
   setInterval(() => {
     void processDueTriggersLoop();
   }, 15000);
+  setInterval(() => {
+    void processDueOccasionRemindersLoop();
+  }, 60000);
 
   // =========================================================================
-  // AUTO-TRIGGER & MESSAGE SCHEDULING ROUTES (Authenticated via Firebase JWT)
+  // AUTO-TRIGGER, PUSH NOTIFICATION & CAPABILITY ROUTES (Authenticated)
   // =========================================================================
-  app.get('/api/triggers/capabilities', requireFirebaseUser, (_req, res) => {
+  app.get('/api/triggers/capabilities', requireFirebaseUser, (req: AuthedRequest, res) => {
+    const uid = req.authUser!.uid;
     res.json({
       schedulerRunning: true,
       emailGatewayReady: Boolean(process.env.RESEND_API_KEY && process.env.RESEND_FROM_EMAIL),
@@ -513,7 +718,111 @@ async function startServer() {
           process.env.TWILIO_FROM_NUMBER,
       ),
       stripeLiveReady: Boolean(process.env.STRIPE_SECRET_KEY),
+      webPushReady: true,
+      subscribedDevicesCount: (pushSubsStore[uid] || []).length,
     });
+  });
+
+  app.get('/api/notifications/vapid-public-key', requireFirebaseUser, (_req, res) => {
+    res.json({ publicKey: vapidKeys.publicKey });
+  });
+
+  app.post('/api/notifications/subscribe', requireFirebaseUser, (req: AuthedRequest, res) => {
+    const uid = req.authUser!.uid;
+    const sub = req.body?.subscription as StoredPushSubscription | undefined;
+    if (!sub?.endpoint || !sub?.keys?.p256dh || !sub?.keys?.auth) {
+      res.status(400).json({ error: 'Valid PushSubscription object is required.' });
+      return;
+    }
+    const existing = pushSubsStore[uid] || [];
+    const filtered = existing.filter((s) => s.endpoint !== sub.endpoint);
+    filtered.push({
+      endpoint: sub.endpoint,
+      expirationTime: sub.expirationTime ?? null,
+      keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth },
+    });
+    pushSubsStore[uid] = filtered.slice(-10);
+    savePushSubsStore();
+    res.json({ ok: true, subscribedDevicesCount: pushSubsStore[uid].length });
+  });
+
+  app.delete('/api/notifications/subscribe', requireFirebaseUser, (req: AuthedRequest, res) => {
+    const uid = req.authUser!.uid;
+    const endpoint = typeof req.body?.endpoint === 'string' ? req.body.endpoint : '';
+    const existing = pushSubsStore[uid] || [];
+    pushSubsStore[uid] = endpoint ? existing.filter((s) => s.endpoint !== endpoint) : [];
+    savePushSubsStore();
+    res.json({ ok: true, subscribedDevicesCount: pushSubsStore[uid].length });
+  });
+
+  app.post('/api/notifications/test', requireFirebaseUser, async (req: AuthedRequest, res) => {
+    const uid = req.authUser!.uid;
+    const subs = pushSubsStore[uid] || [];
+    if (subs.length === 0) {
+      res.status(400).json({
+        error: 'No device push subscription registered yet. Enable Out-of-App Push Notifications first.',
+      });
+      return;
+    }
+    const result = await sendPushToUser(uid, {
+      title: 'Kee Pup Out-of-App Notifications Active',
+      body: 'You will receive reminders for birthdays, customer milestones, and scheduled messages even when the app is closed.',
+      url: '/',
+      tag: `keepup-test-${Date.now()}`,
+    });
+    if (result.sent === 0) {
+      res.status(502).json({
+        error: 'Push delivery could not reach your browser push service. Try re-enabling notifications on this device.',
+      });
+      return;
+    }
+    res.json({
+      ok: true,
+      sent: result.sent,
+      message: `Sent live push notification to ${result.sent} device${result.sent === 1 ? '' : 's'}.`,
+    });
+  });
+
+  app.post('/api/notifications/sync-occasions', requireFirebaseUser, async (req: AuthedRequest, res) => {
+    const uid = req.authUser!.uid;
+    const occasions = Array.isArray(req.body?.occasions)
+      ? (req.body.occasions as {
+          id?: string;
+          category?: string;
+          title?: string;
+          contactName?: string;
+          monthDay?: string;
+          reminderDaysBefore?: number;
+        }[])
+      : [];
+
+    const incomingIds = new Set<string>();
+    for (const occ of occasions.slice(0, 200)) {
+      if (!occ?.id || !occ?.monthDay) continue;
+      const storeKey = `${uid}:${occ.id}`;
+      incomingIds.add(storeKey);
+      const existing = occasionRemindersStore[storeKey];
+      occasionRemindersStore[storeKey] = {
+        id: occ.id,
+        ownerId: uid,
+        category: String(occ.category || 'personal'),
+        title: String(occ.title || 'Special Occasion'),
+        contactName: String(occ.contactName || 'Contact'),
+        monthDay: String(occ.monthDay),
+        reminderDaysBefore: Math.max(0, Math.min(30, Number(occ.reminderDaysBefore ?? 2))),
+        lastNotifiedDateIso: existing?.lastNotifiedDateIso || '',
+      };
+    }
+
+    // Remove deleted occasions for this user
+    for (const key of Object.keys(occasionRemindersStore)) {
+      if (key.startsWith(`${uid}:`) && !incomingIds.has(key)) {
+        delete occasionRemindersStore[key];
+      }
+    }
+    saveOccasionRemindersStore();
+    void processDueOccasionRemindersLoop();
+    res.json({ synced: incomingIds.size });
   });
 
   app.post('/api/triggers/sync', requireFirebaseUser, async (req: AuthedRequest, res) => {
@@ -820,8 +1129,140 @@ async function startServer() {
   });
 
   // =========================================================================
-  // AI AGENT & MESSAGE ROUTES
+  // AI AGENT, CAMERA VISION SCANNER & MESSAGE ROUTES
   // =========================================================================
+
+  // 0. Camera / Photo Contact List Scanner via Gemini Multimodal Vision
+  app.post('/api/ai/scan-contacts-image', async (req, res) => {
+    try {
+      if (!clients) {
+        res.status(503).json({ error: 'Gemini API key is not configured on the server.' });
+        return;
+      }
+
+      const {
+        imageBase64,
+        mimeType = 'image/jpeg',
+        allowedMode = 'both',
+        userHint = '',
+      } = req.body as {
+        imageBase64?: string;
+        mimeType?: string;
+        allowedMode?: 'personal' | 'business' | 'both';
+        userHint?: string;
+      };
+
+      if (!imageBase64 || typeof imageBase64 !== 'string') {
+        res.status(400).json({ error: 'A captured or uploaded image is required.' });
+        return;
+      }
+
+      const cleanBase64 = imageBase64.includes(',') ? imageBase64.split(',')[1] : imageBase64;
+      if (!cleanBase64 || cleanBase64.length > 10_000_000) {
+        res.status(400).json({ error: 'Image is empty or exceeds the maximum supported size.' });
+        return;
+      }
+
+      const modeRule =
+        allowedMode === 'personal'
+          ? 'Classify ALL extracted contacts into "personal".'
+          : allowedMode === 'business'
+            ? 'Classify ALL extracted contacts into "business".'
+            : 'Classify each extracted entry strictly into "personal" (friends, family, relatives, personal contacts) or "business" (customers, clients, vendors, partners, business names).';
+
+      const systemInstruction = `You are Kee Pup's visual contact list extraction specialist.
+Inspect the provided photo or screenshot (which may be a handwritten notebook page, printed roster, spreadsheet photo, contact card, or customer directory).
+${modeRule}
+Extract EVERY distinct person or business listed in the image into "contacts".
+Rules:
+- Convert any dates (birthdays, anniversaries, milestones) into "MM-DD" format (e.g., "December 15" or "12/15" -> "12-15"). If a contact has no visible date in the image, leave importantDate as "" and include "Important Date (MM-DD)" in missingFields.
+- Populate phone, email, socialOrChannels, relationship, businessName, location, and notesOrMemories whenever visible in the photo.
+- Do not invent people, phone numbers, or dates that are not visible.
+- Write a helpful summary in "reply" explaining how many contacts were extracted and noting any fields the user should quickly review before adding them to People & Contacts.`;
+
+      const response = await clients.ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: {
+          parts: [
+            {
+              inlineData: {
+                mimeType: mimeType || 'image/jpeg',
+                data: cleanBase64,
+              },
+            },
+            {
+              text: userHint.trim()
+                ? `Extract all friends, family, or customer/client contacts from this image. User note: ${userHint.trim()}`
+                : 'Extract all friends, family, or customer/client contacts visible in this image.',
+            },
+          ],
+        },
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              reply: { type: Type.STRING },
+              contacts: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    category: { type: Type.STRING, description: 'personal or business' },
+                    name: { type: Type.STRING },
+                    businessName: { type: Type.STRING },
+                    relationship: { type: Type.STRING },
+                    importantDate: { type: Type.STRING, description: 'MM-DD or empty string' },
+                    occasionType: {
+                      type: Type.STRING,
+                      description: 'Birthday, Wedding, Anniversary, Graduation, Promotion, Customer Milestone, or Other',
+                    },
+                    importantDateLabel: { type: Type.STRING },
+                    importantDateYear: { type: Type.STRING },
+                    notesOrMemories: { type: Type.STRING },
+                    phone: { type: Type.STRING },
+                    email: { type: Type.STRING },
+                    socialOrChannels: { type: Type.STRING },
+                    giftIdeasOrTier: { type: Type.STRING },
+                    location: { type: Type.STRING },
+                    missingFields: {
+                      type: Type.ARRAY,
+                      items: { type: Type.STRING },
+                    },
+                  },
+                  required: [
+                    'category',
+                    'name',
+                    'businessName',
+                    'relationship',
+                    'importantDate',
+                    'occasionType',
+                    'importantDateLabel',
+                    'importantDateYear',
+                    'notesOrMemories',
+                    'phone',
+                    'email',
+                    'socialOrChannels',
+                    'giftIdeasOrTier',
+                    'location',
+                    'missingFields',
+                  ],
+                },
+              },
+            },
+            required: ['reply', 'contacts'],
+          },
+        },
+      });
+
+      const parsed = JSON.parse((response.text ?? '{"reply":"","contacts":[]}').trim());
+      res.json(parsed);
+    } catch (err) {
+      const { status, message } = parseGeminiError(err);
+      res.status(status).json({ error: message });
+    }
+  });
 
   // 1. AI Agent: Read, Retrieve, Update, Add table records + Recommend Library Messages
   app.post('/api/ai/agent-parse', async (req, res) => {
